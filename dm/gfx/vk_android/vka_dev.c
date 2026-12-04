@@ -134,7 +134,10 @@ static int init_once(void) {
     VKA_GLOBAL_FNS(G)
 #undef G
     uint32_t api = VK_API_VERSION_1_0; if (vk.vkEnumerateInstanceVersion) vk.vkEnumerateInstanceVersion(&api);
-    if (api < VK_API_VERSION_1_3) { VRED("Vulkan instance %u.%u: the replay needs 1.3", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api)); return 0; }
+    // The instance version is the loader's (Android 12's reports 1.1, Android 13's 1.3), not the device's: a 1.1 loader takes an apiVersion of 1.3 and hands it to the
+    // driver, and what the replay may use is min(that apiVersion, the device's), checked on the device below. So 1.1 is enough here (a 1.0 loader refuses a higher apiVersion)
+    if (api < VK_API_VERSION_1_1) { VRED("Vulkan instance %u.%u: the replay needs a 1.1 loader and a 1.3 device", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api)); return 0; }
+    if (api < VK_API_VERSION_1_3) VLOG("Vulkan instance %u.%u (the loader): asking for 1.3, the device decides", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api));
     uint32_t ne = 0; vk.vkEnumerateInstanceExtensionProperties(NULL, &ne, NULL);
     VkExtensionProperties *ie = calloc(ne ? ne : 1, sizeof *ie); vk.vkEnumerateInstanceExtensionProperties(NULL, &ne, ie);
     const char *iext[4]; uint32_t niext = 0;
@@ -304,6 +307,16 @@ static int init_once(void) {
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)
 #undef D
+    // Core 1.2 / 1.3 entry points by their extension names when the core name gives nothing: a loader older than the device (Android 12's is 1.1) may not hand out a
+    // core name it does not know as core. The driver's entry point is the same function under either name
+#define ALIAS(f) if (!vk.f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f "KHR"); if (!vk.f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f "EXT");
+    ALIAS(vkGetBufferDeviceAddress) ALIAS(vkWaitSemaphores) ALIAS(vkGetSemaphoreCounterValue) ALIAS(vkSignalSemaphore) ALIAS(vkCmdBeginRendering) ALIAS(vkCmdEndRendering)
+    ALIAS(vkCmdDrawIndirectCount) ALIAS(vkCmdDrawIndexedIndirectCount) ALIAS(vkCmdBindVertexBuffers2) ALIAS(vkCmdSetCullMode) ALIAS(vkCmdSetFrontFace)
+    ALIAS(vkCmdSetPrimitiveTopology) ALIAS(vkCmdSetDepthTestEnable) ALIAS(vkCmdSetDepthWriteEnable) ALIAS(vkCmdSetDepthCompareOp) ALIAS(vkCmdSetDepthBoundsTestEnable)
+    ALIAS(vkCmdSetStencilTestEnable) ALIAS(vkCmdSetStencilOp) ALIAS(vkCmdSetDepthBiasEnable) ALIAS(vkCmdSetRasterizerDiscardEnable) ALIAS(vkCmdSetPrimitiveRestartEnable)
+#undef ALIAS
+    if (!vk.vkCmdBeginRendering || !vk.vkWaitSemaphores) { VRED("the driver gives no vkCmdBeginRendering (%p) or vkWaitSemaphores (%p), under the core or the extension name",
+                                                                (void *)vk.vkCmdBeginRendering, (void *)vk.vkWaitSemaphores); return 0; }
     if (!fm5.maintenance5) vk.vkCmdBindIndexBuffer2KHR = NULL;   // PEANUTS: bounded draw ranges
     else if (core_m5) vk.vkCmdBindIndexBuffer2KHR = (PFN_vkCmdBindIndexBuffer2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdBindIndexBuffer2");
     VLOG("bounded index buffer bindings: %s", vk.vkCmdBindIndexBuffer2KHR ? (core_m5 ? "core 1.4" : "KHR_maintenance5") : "unavailable");

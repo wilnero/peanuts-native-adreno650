@@ -88,13 +88,23 @@ public final class ReadinessJvmTest {
 
         // No Vulkan facts (no answer, or a host that cannot report): one warning, nothing called missing; the launcher's own facts still checked
         l = Readiness.evaluate(Readiness.merge(null, 15, 32), game);
-        check(Readiness.of(l, Readiness.Status.FAIL).size() == 1 && find(l, "Android 13 or newer").status == Readiness.Status.FAIL && find(l, "GPU features").status == Readiness.Status.WARNING, "no facts: " + l);
+        check(Readiness.of(l, Readiness.Status.FAIL).isEmpty() && find(l, "Android 13 or newer").status == Readiness.Status.WARNING && find(l, "GPU features").status == Readiness.Status.WARNING, "no facts: " + l);
         l = Readiness.evaluate(Readiness.merge("unchecked=the GPU check did not answer in 8 s\n", 15, 36), game);
         check(!Readiness.any(l, Readiness.Status.FAIL) && find(l, "GPU features").message.contains("did not answer"), "a timeout is no failure: " + l);
         // The driver answered and failed: one failure
         l = Readiness.evaluate(Readiness.merge("error=vkCreateInstance returned -9\nvk.instance=1.3.0\n", 15, 36), game);
         check(find(l, "GPU features").status == Readiness.Status.FAIL && find(l, "GPU features").message.contains("vkCreateInstance returned -9")
-                && find(l, "Vulkan 1.3 loader").status == Readiness.Status.PASS && Readiness.of(l, Readiness.Status.FAIL).size() == 1, "an error line: " + l);
+                && find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.PASS && Readiness.of(l, Readiness.Status.FAIL).size() == 1, "an error line: " + l);
+
+        // Android 12: its loader is 1.1. With a 1.3 device (a custom driver) the game is ready, with a warning; with the phone's own 1.1 driver vk.api fails
+        String a12 = all.replace("vk.instance=1.4.0", "vk.instance=1.1.0").replace("vk.api=1.4.295", "vk.api=1.3.250");
+        l = Readiness.evaluate(Readiness.merge(a12, 15, 31), List.of());
+        check(Readiness.of(l, Readiness.Status.FAIL).isEmpty() && find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.PASS
+                && find(l, "Android 13 or newer").status == Readiness.Status.WARNING && !Readiness.failed(Readiness.of(l, Readiness.Status.FAIL), "vk.api"), "Android 12, 1.3 device: " + l);
+        l = Readiness.evaluate(Readiness.merge(a12.replace("vk.api=1.3.250", "vk.api=1.1.128"), 15, 31), List.of());
+        check(Readiness.failed(Readiness.of(l, Readiness.Status.FAIL), "vk.api") && find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.PASS, "Android 12, 1.1 device: " + l);
+        l = Readiness.evaluate(Readiness.merge(all.replace("vk.instance=1.4.0", "vk.instance=1.0.0"), 15, 36), List.of());
+        check(find(l, "Vulkan 1.1 loader or newer").status == Readiness.Status.FAIL, "a 1.0 loader fails: " + l);
 
         // Status and the driver's environment
         check(Readiness.status("playable") == null && Readiness.status("") == null && Readiness.status("bring-up").status == Readiness.Status.WARNING, "status");

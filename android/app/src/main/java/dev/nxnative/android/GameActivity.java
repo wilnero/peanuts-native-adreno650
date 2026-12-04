@@ -882,8 +882,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             for (Readiness.Check c : fails) placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
             GpuDriver.Info drv = GpuDriver.selected(this, id);
             boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
-            // PEANUTS: Android 12 (API 31/32): the app runs there, games need Android 13 (Readiness's android.sdk row fails only below 33): said plainly, in place of the rest
-            boolean android12 = Build.VERSION.SDK_INT < 33 && Readiness.failed(fails, "android.sdk");
+            // PEANUTS: Android 12 (API 31/32): games are experimental there and need a device with Vulkan 1.3, which the phone's own driver seldom is: when that is what
+            // fails (vk.api), said plainly, in place of the rest. With a 1.3 device (a custom driver) the other rows speak for themselves
+            boolean android12 = Build.VERSION.SDK_INT < 33 && Readiness.failed(fails, "vk.api");
             if (android12) m.append(android12Note(custom));   // PEANUTS
             else if (placed && dev.peanuts.ui.MaliDriver.arm(f)) m.append(dev.peanuts.ui.MaliDriver.advice(drv == null ? null : drv.label(), f));   // PEANUTS: on Mali a PanVK build with placed maps, never System (#262)
             else if (placed && drv == null && !custom) m.append(".\n\nThis GPU's own driver has no placed memory maps, so nothing is drawn: the screen stays black while the game runs. "
@@ -900,9 +901,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     // PEANUTS begin: Android 12's start-up notice (readinessDecide), after the "Missing: ..." list
     static String android12Note(boolean adreno) {
-        return "\n\nAndroid 12: games need Android 13 or newer"
-                + (adreno ? ", or a Snapdragon GPU driver that provides Vulkan 1.3 (Settings › GPU driver). Without one the game may stop at start or draw nothing."
-                          : ". The custom GPU drivers are for Snapdragon (Adreno) GPUs only, so they cannot help on this phone.")
+        return "\n\nAndroid 12: games are experimental here and need a GPU driver with Vulkan 1.3, which this phone's own driver is not"
+                + (adreno ? ". Pick a Snapdragon GPU driver that provides Vulkan 1.3 in Settings › GPU driver; without one the game stops at start."
+                          : ". The custom GPU drivers are for Snapdragon (Adreno) GPUs only, so they cannot help on this phone: games need Android 13 or newer here.")
                 + "\n\nThe rest of the app works on Android 12: library, settings, imports and saves.";
     }
     // PEANUTS end
