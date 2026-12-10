@@ -61,6 +61,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private TextView overlay;
     private TextView tag, fps;   // the build tag (top left) and the frame rate with the other items (top right, Overlay) as views over the game, shown only while the host's present does not draw them (fpsTick)
     private Overlay stats;
+    private PerfHint perfHint;   // PEANUTS: a notice when the game stays below its rate, with Handheld at once where the GPU holds it back (PerfHint)
     private final dev.peanuts.display.RunningDisplayMode runningDisplayMode = new dev.peanuts.display.RunningDisplayMode();   // PEANUTS: running-cap platform mitigation
     private Overlay.Block tagBlock, fpsBlock;   // the build tag and the items as pixels for the host's present (fpsTick)
     private String fpsShown;   // the text the top-right view has (Overlay.key): set again only when it changes
@@ -147,6 +148,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         tagBlock = new Overlay.Block(0, tagPic);
         fpsBlock = new Overlay.Block(1, overlayText(Gravity.TOP | Gravity.END, 0.85f));
         stats = new Overlay(this);
+        perfHint = new PerfHint(this, root, titleId(), () -> probeFacts);   // PEANUTS: PerfHint
         panel = new SidePanel(this, new SidePanel.Rows() {
             @Override public void controls(LinearLayout box) { controls.controlRows(GameActivity.this, box); }
             @Override public void position(LinearLayout box) { controls.positionRows(GameActivity.this, box); }
@@ -525,7 +527,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (started && resumedNow && !stopped && !paused) runningDisplayMode.update(this, Native.fpsCapStatus(), Native.frameGenEnabled());
         else runningDisplayMode.clear(this);
         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
-        if (started && resumedNow) presentationDeadlineUpdate();   // PEANUTS: reuse the active 500 ms tick, after the mode request
+        if (started && resumedNow) presentationDeadlineUpdate();
+        if (perfHint != null && started && resumedNow && prewarmCover == null) perfHint.tick();   // PEANUTS: PerfHint (once a second inside)   // PEANUTS: reuse the active 500 ms tick, after the mode request
         boolean on = overlayOn() && !dev.peanuts.ui.GameScreen.hidesOverlay(this);   // PEANUTS: && !GameScreen.hidesOverlay (the second screen's stats page is up)
         CharSequence t = on ? stats.tick() : null, g = on && dev.peanuts.overlay.Hud.tagOn(this) ? tag.getText() : null;   // PEANUTS: Hud.tagOn (off by default under the pill)
         dev.peanuts.ui.GameScreen.buildTag(tag.getText());   // PEANUTS: the stats page always names the build (whatever the overlay's own tag switch says)

@@ -450,6 +450,9 @@ static int init_once(void) {
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
+    if (!V.placed && V.fd_alias)   // PEANUTS: the driver choice costs CPU, said once where a player looks (the launcher's notice reads memory.placedUsable from the readiness check)
+        VLOG("[perf] this driver has no placed maps: guest memory goes through the exported alias, which costs the replay thread CPU (TurnipZ 0.5.0 on a Moto G100, Breath of the Wild: "
+             "+10 ms a frame against Turnip v32); a driver with VK_EXT_map_memory_placed is faster wherever the replay holds the frame rate back");
     if (!V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // PEANUTS: DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
