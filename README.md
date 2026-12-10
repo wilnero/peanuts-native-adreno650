@@ -7,7 +7,7 @@
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/release-0.1.11-brightgreen"> <!-- PEANUTS -->
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
-  <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Android%2012%2B-green"> <!-- fork: Android 12 -->
 </p>
 
 <div align="center">
@@ -16,6 +16,38 @@
 
 > [!NOTE]
 > Peanuts Native is in development. The current release is on the [releases page](https://github.com/igawa6/peanuts-native/releases). It is not affiliated with Nintendo.
+
+## About this fork
+
+**peanuts-native-adreno650** is a fork of [igawa6/peanuts-native](https://github.com/igawa6/peanuts-native) that runs on **Android 12** and is tuned for phones with an **Adreno 650** GPU (Snapdragon 865 / 870). Everything was built and measured on a **Moto G100** (Android 12, Snapdragon 870, 12 GB) with Mainline Turnip v32 and TurnipZ 0.5.0 as custom drivers. The work is on the `android12-games` branch, on top of upstream's 0.1.11.
+
+### What changed
+
+- **Android 12:** games start with a custom driver whose device is Vulkan 1.3, although Android 12's loader reports 1.1. Upstream refused anything below 1.3.
+- **Attachment snapshots (`DM_VK_FB_SNAP`, on by default):** a draw that samples a colour target of its own render pass reads a copy taken at the pass begin. The feedback loop is no longer announced to the driver, so Turnip keeps the pass in tile memory. This applies to every game, and it is the change behind Breath of the Wild's gain.
+- **Less CPU in the replay:**
+  - The encoder reads the CPU's timer (on this phone `clock_gettime` went into the kernel).
+  - The encoder no longer spins while it waits (`DM_VK_ENC_SPIN` 0).
+  - The mesh look-ahead waits for a game that uses mesh draws.
+  - The binding log probes a bounded table.
+- **CPU boost (Qualcomm), per game:** keeps the fastest core at its top clock through Qualcomm's perf HAL, on phones without ADPF hint sessions (the G100 has none). Off by default; it needs Use fast cores.
+- **Performance notice:** when a game stays below its frame rate for 20 s, a banner says why. Where the GPU holds it back in Docked mode, the banner offers **Switch to Handheld** at once. On a driver without `VK_EXT_map_memory_placed`, it suggests another driver.
+- **Build options:** `-PnxHostOpt="-O2 -mcpu=cortex-a77"` and `-PnxHostLto=true` (empty by default, as upstream).
+
+### Measured on the Moto G100
+
+| Game | Before | After | What did it |
+|---|---|---|---|
+| Breath of the Wild 1.9.0, field (trees and rock) | 23–27 fps, GPU 35.5 ms a frame | **30 fps** (its cap), GPU 22–24 ms | attachment snapshots |
+| Breath of the Wild, the encoder thread | 18.7 ms of CPU a frame | **13.5 ms**, same frame rate | no spin while waiting |
+| Super Mario Odyssey 1.4.1, Cap Kingdom | 40 fps (Docked, Turnip v32) | **59.5–59.9 fps** | Handheld mode and TurnipZ (settings) |
+| Tears of the Kingdom 1.4.3 | 26 fps (Docked) | **30 fps steady** (cap 30) | Handheld mode (setting) |
+| Metroid Dread, Hollow Knight, Silksong, Super Mario 3D World + Bowser's Fury | | **60 fps** | Android 12 support |
+
+Notes:
+- The Odyssey and Tears of the Kingdom rows are settings, not code: Handheld mode renders at 1280x720 in place of 1600x900. The performance notice now offers that switch when the GPU is what holds a game back.
+- Breath of the Wild runs best on Turnip v32, because TurnipZ 0.5.0 lacks `VK_EXT_map_memory_placed` and that costs the replay about 10 ms a frame there. Odyssey runs best on TurnipZ.
+- After these changes, Breath of the Wild's GPU time on this phone goes almost entirely to the game's own draws (84%): its translated shaders compile lean (no spills, high occupancy), and barriers cost about 0.1 ms a frame.
 
 ## Contents <!-- PEANUTS -->
 
@@ -278,7 +310,7 @@ What Peanuts Native has beyond running a game, and who made it. Everyone's work 
   recommended; the app can download one.
 - Android 12 (experimental): the app installs and opens, and the library, settings, imports and saves work. Games need
   a GPU driver with Vulkan 1.3, which the phone's own driver on Android 12 seldom is: pick a Turnip driver in Settings ›
-  GPU driver. Untested on a phone so far. <!-- PEANUTS: Android 12 support -->
+  GPU driver. Tested on a Moto G100 (Snapdragon 870) with Mainline Turnip v32 and TurnipZ: see [About this fork](#about-this-fork). <!-- PEANUTS: Android 12 support -->
 - Free storage for the game and its build. Plan for the size of the game plus a few GB.
 - Your own `prod.keys`, your own firmware dump (a folder or a `.zip`) and your own game dump (NSP, XCI, either compressed
   as NSZ or XCZ, or a dump folder), with its update. <!-- PEANUTS: .nsz and .xcz (issue #149) -->
