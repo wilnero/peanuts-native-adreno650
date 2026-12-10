@@ -3021,6 +3021,7 @@ static void img_written_core(vka_img *im, int color_level, int bc_mode, const bc
         color_level = -1;   // the Vulkan subresource belongs to the parent
     }
     if (im->is_video) return;
+    if (bc_mode != 2) __atomic_add_fetch(&im->wgen, 1, __ATOMIC_RELAXED);   // PEANUTS: DM_VK_FB_SNAP (a pass's attachments are counted at its end, vka_draw.c)
     pthread_mutex_lock(&g_tmu);
     // A zero-shared image must have memory of its own before any write (vka_tex_own at the write's site): this one did not, so every image sharing its memory sees the write
     if (im->m.z) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("zero-shared image serial %llu %ux%u format %#x written at %s:%d without memory of its own (a write path without vka_tex_own): the images that share its memory see the write",
@@ -3673,7 +3674,13 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
 static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
-void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
+static vka_img *g_fb_snap[9];   // PEANUTS: DM_VK_FB_SNAP: the snapshot each attachment's sampled views read instead of it (vka_tex_feedback_snap; NULL: none)
+void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; g_fb_snap[i] = NULL; } }
+// PEANUTS begin: DM_VK_FB_SNAP (vka_draw.c fb_snap_take): sampled views of attachment k of the open pass are made of snaps[k] (a copy of it taken before the pass began) instead
+void vka_tex_feedback_snap(vka_img *const *snaps, int n) { for (int i = 0; i < g_nfb && i < n; i++) g_fb_snap[i] = snaps[i]; }
+static uint64_t g_fb_snap_views;
+uint64_t vka_tex_fb_snap_views(void) { return g_fb_snap_views; }
+// PEANUTS end
 // PEANUTS(upstream-candidate) begin: a mip-chain pass whose sampler pins one level samples that level alone (nxnative's fb_pinned_level, nvn_mtl.m; "Upsample pass reading
 // the level above the one it renders" in docs/reference/rendering.md). The cut above assumes the pass downsamples. An upsample pass renders level n and reads level n + 1,
 // chosen by its sampler's LOD clamp (n + 1..n + 1); in the view of the levels below n Vulkan clamps that read to level n - 1, a sharper level, and the chain adds it back up:
@@ -3965,6 +3972,22 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     }
     return vka_tex_id_in_pass(id);
 }
+// PEANUTS begin: DM_VK_FB_SNAP (vka_draw.c): texture ID id's image, made or not, NULL when it has none yet (recording thread, with the memo)
+vka_img *vka_tex_id_img_rec(int id, uint8_t dim) {
+    if (id <= 0) return NULL;
+    if (id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1)) {
+        const vmemo *m = vm_slot(id, dim);
+        if (m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && m->im)
+            return m->im;
+    }
+    pthread_mutex_lock(&g_tmu);
+    vka_img *r = NULL;
+    const treg_ent *te = treg_lookup(id);
+    if (te->t.serial) { smap_ent *e = map_get(te->t.serial); if (e && e->im) r = e->im; }
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}
+// PEANUTS end
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: these views are always in GENERAL
     if (storage || id <= 0 || id >= (1 << 20) || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);   // PEANUTS(upstream-candidate)
@@ -4381,7 +4404,13 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     // Strict (unbound rather than the image's own format) for a class reinterpretation, and for a shader image in another format than the image's: the shader declares
     // its image format, and the image's own bits in another one are not what it reads or writes
     int strict = ovr != VK_FORMAT_UNDEFINED || (storage && vf.vk != im->f.vk);
-    VkImageView vw = view_of(&e, im, vt, storage, ovr, strict, actual);   // PEANUTS
+    // PEANUTS begin: DM_VK_FB_SNAP: a sampled view of an attachment of the open pass that has a snapshot is made of the snapshot (same shape, format and texture
+    // description), so the draw never reads the image its pass draws into; a snapshot that cannot give the view leaves the image's own (and its feedback loop)
+    vka_img *vim = im;
+    if (!storage) for (int k = 0; k < g_nfb; k++) if (g_fb_im[k] == im && g_fb_snap[k]) { vim = g_fb_snap[k]; break; }
+    VkImageView vw = view_of(&e, vim, vt, storage, ovr, strict, actual);   // PEANUTS
+    if (vim != im) { if (vw) g_fb_snap_views++; else vw = view_of(&e, im, vt, storage, ovr, strict, actual); }
+    // PEANUTS end
     // The pool table's slot: the texture's own view ("What each slot of the pool tables holds"), written only when it changes
     VkImageView sv = VK_NULL_HANDLE; int bind_view = VKA_ENV("DM_VK_POOL_SLOT_BIND", 0) != 0;
     if (g_set && vw && !force && id > 0 && id < (int)(e0.img ? g_nimg_slots : g_ntex_slots)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL);   // PEANUTS
