@@ -1801,8 +1801,9 @@ static void memu_scan(const uint8_t *p) {
     memu_walk(p, MEMU_MESH);
     vka_memu_batch(MEMU_END, NULL, NULL, NULL, 0, 0);
 }
+extern _Atomic int nvn_mesh_seen;   // PEANUTS: hle_nvn.c: a mesh draw was recorded (its submission comes after the store)
 static void memu_before_draw(const uint8_t *p, const p_draw *d) {
-    if (!vka_memu_on()) return;
+    if (!vka_memu_on() || !atomic_load_explicit(&nvn_mesh_seen, memory_order_relaxed)) return;   // PEANUTS: no mesh draw recorded yet: no look-ahead
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
     int mesh = d && d->prim == NVN_PRIM_MESH;
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }

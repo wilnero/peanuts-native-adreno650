@@ -63,11 +63,25 @@ static inline uint64_t wait_change(_Atomic uint64_t *a, uint64_t old) {
     if (v == old) __asm__ volatile("wfe" ::: "memory");
     return v;
 }
-static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+// PEANUTS: nanoseconds from the generic timer's virtual count, read in EL0 as enc_cnt is, in place of clock_gettime. Every use here is a difference (spin, wait and busy
+// times), so its epoch does not matter. On the Moto G100 (Android 12) clock_gettime left the vDSO for the kernel: the encoder spent about half its time there, reading the
+// clock at each wake of its spin (simpleperf, Breath of the Wild, 2026-12-08), which kept the cores 4-6 hot
+static uint64_t g_ns_mult;   // 2^32 ns a count; 0: clock_gettime
+static uint64_t mono_ns(void) {
+    uint64_t m = __atomic_load_n(&g_ns_mult, __ATOMIC_RELAXED);
+    if (__builtin_expect(!m, 0)) {
+        uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+        if (f < 1000000 || f > 1000000000) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+        m = (uint64_t)((((unsigned __int128)1000000000u) << 32) / f); __atomic_store_n(&g_ns_mult, m, __ATOMIC_RELAXED);
+    }
+    uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return (uint64_t)(((unsigned __int128)v * m) >> 32);
+}
 // How long either thread waits with WFE before the futex (DM_VK_ENC_SPIN). The clock is read at every wake, not every so many wakes: with nothing stored to the line, WFE
 // returns only at the kernel's event stream tick (10 kHz), so a count of wakes is a count of 100 us ticks. A thread on WFE still runs: it counts as CPU time, keeps its core
-// out of idle and looks busy to the frequency governor
-static _Atomic uint64_t g_spin_ns = 200000;
+// out of idle and looks busy to the frequency governor. PEANUTS: default 0 (was 200 us): on the Moto G100 (Turnip v32, BotW at its 30 fps cap) the encoder's CPU fell from
+// 18.7 to 13.5 ms a frame with the same frame rate, replay time and GPU time (2026-12-09); less CPU is less heat, which is what lowers a phone's clocks
+static _Atomic uint64_t g_spin_ns = 0;
 static inline int spin_over(uint64_t t0) { return mono_ns() - t0 >= atomic_load_explicit(&g_spin_ns, memory_order_relaxed); }   // checked before each wait: 0 goes straight to the futex
 
 // The producer waits until the consumer's tail reaches at least `want` (spinning a little, then on the futex)
@@ -514,7 +528,7 @@ void vka_enc_start(VkCommandBuffer cb) {
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    { int us = VKA_ENV("DM_VK_ENC_SPIN", 0); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
     { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }

@@ -1506,7 +1506,9 @@ static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, 
     int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
     uint64_t h = (sh->key ^ (uint64_t)st << 56 ^ (uint64_t)r->binding << 40 ^ (uint64_t)want << 38) | 1;
     uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52);
-    for (uint32_t n = 0; n < 4096; n++, s = (s + 1) & 4095) { if (seen[s] == h) return; if (!seen[s]) break; }
+    // PEANUTS: at most 16 probes; past them the last slot probed is taken (an evicted pair is looked at again, and logged again only if it mismatches, within the 64 lines).
+    // A full table probed all 4096 slots at each binding: Breath of the Wild's pairs fill it, and class_note was 1.6 % of the replay thread (Moto G100, 2026-12-08)
+    for (uint32_t n = 0; n < 16; n++) { if (seen[s] == h) return; if (!seen[s] || n == 15) break; s = (s + 1) & 4095; }
     seen[s] = h;
     int have = vka_tex_id_class_rec(tid);
     if (have == want) return;

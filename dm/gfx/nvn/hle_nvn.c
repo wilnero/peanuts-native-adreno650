@@ -1617,8 +1617,12 @@ static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) {
 // NVN2 mesh draw: count task workgroups (or mesh workgroups when the program has no task shader) from first, with the bound program's task and mesh shaders. A draw like the
 // others (it opens and joins render passes the same way); the Vulkan replay draws it with vkCmdDrawMeshTasksEXT (vka_draw.c). The signature is the game's calls' (switch2mac
 // hle_nvn.c, MIT: x1 = 0, x2 = workgroups in Mario Kart World). Indirect draw: arguments (groupCountX, Y, Z) read from ind by GPU. The 3D and multi-draw variants keep the unimplemented stub.
-NVN_NOPROTO(nvnCommandBufferDrawMeshTasks, void, NVNcommandBuffer *c, int first, int count) { rec_draw(c, (p_draw){NVN_PRIM_MESH, first, count, 1, 0, 0}); }
-NVN_NOPROTO(nvnCommandBufferDrawMeshTasksIndirect, void, NVNcommandBuffer *c, NVNbufferAddress ind) { rec_draw(c, (p_draw){NVN_PRIM_MESH, 0, 0, 1, 0, ind}); }
+// PEANUTS: set at the first mesh draw recorded, before its submission: until then the replay's mesh look-ahead (vka_exec.c memu_before_draw) is not run. A Switch 1 game
+// (NVN1) has no mesh draws, and on a device without mesh shaders (V.memu) the look-ahead walked the records ahead at each render pass for none: 2 % of the replay thread's
+// CPU in Breath of the Wild (Moto G100, Adreno 650, 2026-12-08)
+_Atomic int nvn_mesh_seen;
+NVN_NOPROTO(nvnCommandBufferDrawMeshTasks, void, NVNcommandBuffer *c, int first, int count) { atomic_store_explicit(&nvn_mesh_seen, 1, memory_order_relaxed); rec_draw(c, (p_draw){NVN_PRIM_MESH, first, count, 1, 0, 0}); }
+NVN_NOPROTO(nvnCommandBufferDrawMeshTasksIndirect, void, NVNcommandBuffer *c, NVNbufferAddress ind) { atomic_store_explicit(&nvn_mesh_seen, 1, memory_order_relaxed); rec_draw(c, (p_draw){NVN_PRIM_MESH, 0, 0, 1, 0, ind}); }
 #endif
 static void copy_view(view_t *dst, uint8_t *has, const NVNtextureView *v) { *has = v != NULL; if (v) *dst = *(const view_t *)v; }
 // Records with textures snapshot the texture objects (0x80 bytes each, after the record struct) and replay reads the snapshots: an NVN command no longer depends on the API object once recorded, and the game may finalize, free or reuse it before submitting.
