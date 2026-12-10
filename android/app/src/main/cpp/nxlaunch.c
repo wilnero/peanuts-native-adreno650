@@ -639,6 +639,48 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
 // PEANUTS: the placement undone (Native.unpinThreads): the threads pinThreads places get every core of the device again. GameActivity places them only while Android
 // has the game out of its top-app group (a tap on another app's window on the other screen); back in top-app the scheduler places them again. Android's move between
 // cpusets did not reset them (seen on the AYN Thor, 2026-11-24: the game's threads stayed on 3-6 as the top app). Returns the number given all cores
+// PEANUTS: a hidden-API exemption for one signature prefix (Native.hiddenApiExempt), for dev.peanuts.perf.CpuBoost: Qualcomm's android.util.BoostFramework is on the boot
+// class path but hidden from apps, so its constructors are not found by reflection (the Moto G100 on Android 12, 2026-12-08: NoSuchMethodException). ART takes a JNI call
+// from a thread with no Java frame on its stack as a trusted caller (jni_internal.cc GetJniAccessContext), so a thread of its own, attached here, may call
+// VMRuntime.setHiddenApiExemptions. Only the prefix given is exempted, in this process only, and nothing outside the app changes. Returns null when it took, else why not
+struct hx { JavaVM *vm; const char *prefix; char why[200]; };
+static void hx_fail(JNIEnv *env, struct hx *x, const char *what) {
+    jthrowable t = (*env)->ExceptionOccurred(env); (*env)->ExceptionClear(env);
+    const char *s = NULL; jstring js = NULL;
+    if (t) { jmethodID ts = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, t), "toString", "()Ljava/lang/String;");
+             if (ts) js = (jstring)(*env)->CallObjectMethod(env, t, ts); (*env)->ExceptionClear(env); if (js) s = (*env)->GetStringUTFChars(env, js, NULL); }
+    snprintf(x->why, sizeof x->why, "%s%s%s", what, s ? ": " : "", s ? s : "");
+    if (s) (*env)->ReleaseStringUTFChars(env, js, s);
+}
+static void *hx_main(void *arg) {
+    struct hx *x = arg; JNIEnv *env = NULL;
+    JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxhiddenapi", NULL};
+    if ((*x->vm)->AttachCurrentThread(x->vm, &env, &a) != JNI_OK) { snprintf(x->why, sizeof x->why, "cannot attach a thread to the VM"); return NULL; }
+    do {
+        jclass vr = (*env)->FindClass(env, "dalvik/system/VMRuntime"); if (!vr) { hx_fail(env, x, "no VMRuntime"); break; }
+        jmethodID get = (*env)->GetStaticMethodID(env, vr, "getRuntime", "()Ldalvik/system/VMRuntime;"); if (!get) { hx_fail(env, x, "no VMRuntime.getRuntime"); break; }
+        jmethodID set = (*env)->GetMethodID(env, vr, "setHiddenApiExemptions", "([Ljava/lang/String;)V"); if (!set) { hx_fail(env, x, "no VMRuntime.setHiddenApiExemptions"); break; }
+        jobject rt = (*env)->CallStaticObjectMethod(env, vr, get); if (!rt) { hx_fail(env, x, "VMRuntime.getRuntime returned null"); break; }
+        jclass sc = (*env)->FindClass(env, "java/lang/String"); jstring p = (*env)->NewStringUTF(env, x->prefix);
+        jobjectArray arr = sc && p ? (*env)->NewObjectArray(env, 1, sc, p) : NULL; if (!arr) { hx_fail(env, x, "no string array"); break; }
+        (*env)->CallVoidMethod(env, rt, set, arr);
+        if ((*env)->ExceptionCheck(env)) { hx_fail(env, x, "setHiddenApiExemptions threw"); break; }
+        x->why[0] = 0;
+    } while (0);
+    (*x->vm)->DetachCurrentThread(x->vm);
+    return NULL;
+}
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_hiddenApiExempt(JNIEnv *env, jclass cls, jstring prefix) {   // PEANUTS
+    (void)cls;
+    struct hx x = {NULL, NULL, "not run"};
+    if (!prefix || (*env)->GetJavaVM(env, &x.vm) != JNI_OK) return (*env)->NewStringUTF(env, "no VM");
+    char *p = jstr(env, prefix); x.prefix = p;
+    pthread_t th;
+    if (!p || pthread_create(&th, NULL, hx_main, &x)) snprintf(x.why, sizeof x.why, "cannot start the thread");
+    else pthread_join(th, NULL);
+    free(p);
+    return x.why[0] ? (*env)->NewStringUTF(env, x.why) : NULL;
+}
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_unpinThreads(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     cpu_set_t all; CPU_ZERO(&all);

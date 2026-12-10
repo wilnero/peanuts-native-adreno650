@@ -77,6 +77,7 @@ public final class GameHelp {
         m.put("Background pipelines", "Makes the game's pipelines in the background: a short pop-in instead of a stutter.");
         m.put("RAM saver", "Keeps texture data in a file instead of compressed memory. Needs gigabytes free.");
         m.put("Use fast cores", "Keeps the game's busiest threads off the small cores. Faster, and a little warmer.");
+        m.put("CPU boost (Qualcomm)", "Asks a Qualcomm phone to keep its fastest core at full clock while the game runs. Needs Use fast cores. Warmer; the log says whether the phone took it.");
         m.put("Pause on return", "When you come back to the game from another app, it waits paused until a tap.");
         m.put("Advanced switches", "Every switch the app's host has for this game, by area, with a search. Each starts at Auto.");
         m.put("Extra environment", "Lines for the game's environment, for testers.");

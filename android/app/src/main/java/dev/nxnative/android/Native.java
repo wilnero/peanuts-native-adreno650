@@ -160,6 +160,8 @@ final class Native {
     static native int pinThreads(boolean separateMain);   // PEANUTS
     /** The placement of pinThreads undone: those threads get every core again (nxlaunch.c) */   // PEANUTS: thread placement undone in top-app (0.1.8)
     static native int unpinThreads();
+    /** Exempts one signature prefix from the hidden-API policy in this process (nxlaunch.c: a native thread calls VMRuntime.setHiddenApiExemptions); null when it took, else why not */   // PEANUTS
+    static native String hiddenApiExempt(String prefix);
     /** The frame limit while the game runs (games whose speed follows the measured rate: Prefs.paced); 0 = none */
     static native void fpsLimitSet(int fps);
     /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; hle_fpslock.c nxhost_fps_decouple_set) */

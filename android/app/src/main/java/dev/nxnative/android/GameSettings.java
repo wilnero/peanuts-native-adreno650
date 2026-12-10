@@ -331,6 +331,8 @@ final class GameSettings {
                 .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
         advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))
                 .says("Busy threads off the small cores", "Android places the threads"));
+        advanced.add(new Ui.Setting(a, "🔥", "CPU boost (Qualcomm)", null).toggle(a, Prefs.cpuBoost(a, id), (b, on) -> Prefs.cpuBoost(a, id, on))
+                .says("Fastest core at full clock: needs Use fast cores; warmer", "The system picks the clocks"));
         advanced.add(new Ui.Setting(a, "⏸️", "Pause on return", null).toggle(a, Prefs.pauseOnReturn(a, id), (b, on) -> Prefs.pauseOnReturn(a, id, on))
                 .says("Back from the background: paused until a tap", "Back from the background: runs at once"));
         Ui.Setting advRow = new Ui.Setting(a, "🛠️", "Advanced switches", null).chevron(a);   // every switch for this game, by area, with search (AdvancedPage.java)

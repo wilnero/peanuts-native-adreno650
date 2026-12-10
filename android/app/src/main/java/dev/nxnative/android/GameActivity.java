@@ -334,6 +334,41 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         ui.removeCallbacks(pinRun);
         if (Prefs.pinThreads(this, titleId()) || !topResumed || pinnedAway || pinnedSeparateMain) ui.postDelayed(pinRun, 2000);   // PEANUTS: restore placement in top-app
     }
+
+    /**
+     * CPU boost (Game settings, dev.peanuts.perf.CpuBoost): while the game runs with Use fast cores, a timed perf lock keeps the prime core, where the replay thread is
+     * placed, at its top clock; renewed every CpuBoost.RENEW_MS, let go at the stop. Phones without ADPF hint sessions (the Moto G100 on Android 12) need it: there the
+     * prime core ran the replay at 844-1632 MHz of 3187
+     */
+    private final dev.peanuts.perf.CpuBoost cpuBoost = new dev.peanuts.perf.CpuBoost();
+    private final Runnable boostRun = this::boostTick;
+    private int boostTicks;
+    private boolean boostNoted;
+    private void boostTick() {
+        String id = titleId();
+        boolean asked = Prefs.cpuBoost(this, id), fast = Prefs.pinThreads(this, id);
+        if (!asked || !fast || stopped) {
+            boostEnd(stopped ? "the game stopped" : !asked ? "the setting is off" : "Use fast cores is off");
+            if (asked && !fast && !boostNoted) { boostNoted = true; Native.note("CPU boost: not taken, it needs Use fast cores (the replay thread on the fastest core)"); }
+            return;
+        }
+        String line = cpuBoost.renew(this, Native::hiddenApiExempt);
+        if (line != null) Native.note(line);
+        if (!cpuBoost.held()) return;
+        if (++boostTicks == 5) Native.note("CPU boost: prime clock after " + (boostTicks * dev.peanuts.perf.CpuBoost.RENEW_MS / 1000) + " s: " + dev.peanuts.perf.CpuBoost.clocks());
+        ui.postDelayed(boostRun, dev.peanuts.perf.CpuBoost.RENEW_MS);
+    }
+    private void boostStart() {
+        ui.removeCallbacks(boostRun);
+        if (Prefs.cpuBoost(this, titleId())) ui.post(boostRun);
+    }
+    private void boostEnd(String why) {
+        ui.removeCallbacks(boostRun);
+        if (!cpuBoost.held()) return;
+        cpuBoost.stop();
+        boostTicks = 0;
+        Native.note("CPU boost: released (" + why + ")");
+    }
     /** This process's cgroup for the CPU ("top-app", "foreground", "background", ...) from /proc/self/cgroup; null when it cannot be read */
     static String cpuGroup() {
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/self/cgroup"))) {
@@ -1130,6 +1165,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     : "[nxlaunch] resolution " + Prefs.resolutionChoice(this, id) + (Prefs.resPreset(this, id).isEmpty() ? " (nothing chosen: the earlier settings' match or the default)" : "")
                     + ": window " + Prefs.startWindow(this, id) + ", scene " + (sceneName.isEmpty() ? "the game's own palette" : sceneName);
             pinStart();   // Use fast cores (Game settings, Settings)
+            boostStart();   // CPU boost (Game settings)
             skipStart();
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
@@ -1302,6 +1338,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (hostPaused == 1 || hostInBackground && Prefs.pauseOnReturn(this, titleId()) && !dev.peanuts.local.LocalStart.active()) { paused = true; Native.lifecycle(4); pausedView.setVisibility(View.VISIBLE); }   // PEANUTS: not in a local room (LocalStart)
         ui.postDelayed(this::fpsTick, 500);
         pinStart();
+        boostStart();
         skipStart();
     }
 
@@ -1346,6 +1383,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         UserPicker.gone(this);
         CtrlScreen.gone(this);
         ui.removeCallbacksAndMessages(null);
+        cpuBoost.stop();   // the lock would run out by itself in CpuBoost.LOCK_MS; a screen created again takes its own
         if (rumble != null) rumble.stopAll();
         if (padMotion != null) { padMotion.release(); padMotion = null; }
         if (inputManager != null) inputManager.unregisterInputDeviceListener(this);
@@ -1818,6 +1856,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         stopped = false;
         hostInBackground = false;
         pinStart();   // PEANUTS: the thread placement loop ended at the stop (pinTick)
+        boostStart();   // the CPU boost was let go at the stop
         dev.peanuts.Companion.back(this);   // PEANUTS: the companion returns to the second display with the game (it left at onStop)
         // Another app took the audio focus for good while the game was away (AudioFocus): no gain would come, and the game stayed silent. Asked for again here
         if (audio != null && focus != null && focusState.askAgain()) {
@@ -1845,7 +1884,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onPause();
     }
     @Override protected void onStop() {
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
+        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); boostEnd("the game stopped"); }
         if (!isChangingConfigurations()) dev.peanuts.Companion.away();   // PEANUTS: Home or another app is in front: the companion's window leaves the second display (a Presentation outlives its activity's stop)
         super.onStop();
     }
