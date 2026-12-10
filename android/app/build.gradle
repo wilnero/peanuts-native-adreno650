@@ -68,6 +68,10 @@ def peanutsVersion = providers.gradleProperty('nxVersion').getOrElse(peanutsVers
 def nxPeanutsId = nxApp == 'peanuts' ? "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : ''
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
+// PEANUTS: the host's optimisation (android/host/CMakeLists.txt NX_HOST_OPT, NX_HOST_LTO): -PnxHostOpt="-O2 -mcpu=cortex-a77", -PnxHostLto=true. Empty: as before
+def nxHostOpt = providers.gradleProperty('nxHostOpt').getOrElse('').trim()
+def nxHostLto = providers.gradleProperty('nxHostLto').getOrElse('false') == 'true'
+def nxHostArgs = ["-DNX_HOST_OPT=${nxHostOpt}".toString(), "-DNX_HOST_LTO=${nxHostLto ? 'ON' : 'OFF'}".toString()]
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<android/ondevice/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -443,10 +447,10 @@ android {
                 // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so that loads any of nxGames' profiles at
                 // run time, instead of a compiled-in pair per title - gated here, not on by default, so the per-title path (today's APK) stays available.
                 if (nxGenericHost) {
-                    arguments '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"
+                    arguments(*(['-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}".toString()] + nxHostArgs))   // PEANUTS: nxHostArgs
                     targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + (nxApp == 'peanuts' ? ['nximport'] : [])))
                 } else {
-                    arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"
+                    arguments(*(["-DNX_GAMES=${nxGames.join(',')}".toString(), '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}".toString()] + nxHostArgs))   // PEANUTS: nxHostArgs
                     // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
                     targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + (nxApp == 'peanuts' ? ['nximport'] : [])))   // PEANUTS: the importer library
                 }

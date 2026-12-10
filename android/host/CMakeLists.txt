@@ -22,6 +22,16 @@ elseif(NOT GAME)
   message(FATAL_ERROR "GAME is not set: -DGAME=<base game title ID> (the profiles are in dm/games), -DNX_GAMES=<title ID>,… for one host per game, or -DNX_GENERIC_HOST=ON")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# PEANUTS: the host's optimisation, for measuring it on one phone (Gradle: -PnxHostOpt="-O2 -mcpu=cortex-a77", -PnxHostLto=true). Empty (the default): the host
+# keeps the Mac host's -O1 and dm/gfx/vk_android its -O2. Given: these options come after both, on every host source (a later -O wins). NX_HOST_LTO: ThinLTO
+# over the host's C sources (the assembly stays a plain object). -mcpu=<core> makes code that runs only on cores with that core's architecture features
+set(NX_HOST_OPT "" CACHE STRING "PEANUTS: extra compile options for every host source, after its -O1 / -O2 (empty: none)")
+option(NX_HOST_LTO "PEANUTS: ThinLTO over the host's C sources" OFF)
+separate_arguments(NX_HOST_OPT_L UNIX_COMMAND "${NX_HOST_OPT}")
+set(VKA_OPT -O2 ${NX_HOST_OPT_L})   # dm/gfx/vk_android's sources: their -O2, then these
+if(NX_HOST_OPT_L OR NX_HOST_LTO)
+  message(STATUS "PEANUTS: host built with extra options: ${NX_HOST_OPT_L}; ThinLTO ${NX_HOST_LTO}")
+endif()
 
 get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(HOST ${ROOT}/dm/host)
@@ -127,6 +137,17 @@ target_compile_options(dav1d PRIVATE -O2 -w -fvisibility=hidden)
 target_compile_definitions(dav1d PRIVATE _GNU_SOURCE)
 
 # One host: target <tgt> with the profile of <game> compiled in. The game profile header, as dm/host/Makefile makes it (game.py header), goes into gen/<game>
+# PEANUTS: NX_HOST_OPT on the whole host (after its -O1) and NX_HOST_LTO (above)
+function(nxhost_opt tgt)
+  if(NX_HOST_OPT_L)
+    target_compile_options(${tgt} PRIVATE ${NX_HOST_OPT_L})
+  endif()
+  if(NX_HOST_LTO)
+    target_compile_options(${tgt} PRIVATE $<$<COMPILE_LANGUAGE:C>:-flto=thin>)
+    target_link_options(${tgt} PRIVATE -flto=thin ${NX_HOST_OPT_L})
+  endif()
+endfunction()
+
 function(nxhost_add tgt game)
   set(GAME_H ${GEN}/${game}/game_profile.h)
   add_custom_command(OUTPUT ${GAME_H}
@@ -149,7 +170,8 @@ function(nxhost_add tgt game)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   # The replay's draw path runs per draw (thousands a frame): -O2 there (the rest stays at the Mac host's -O1, a later option wins)
   file(GLOB VKA_C ${GFX}/vk_android/*.c)
-  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
+  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS "${VKA_OPT}")   # PEANUTS: -O2, then NX_HOST_OPT
+  nxhost_opt(${tgt})   # PEANUTS
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
@@ -178,7 +200,8 @@ function(nxhost_add_generic tgt)
   target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   file(GLOB VKA_C ${GFX}/vk_android/*.c)
-  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
+  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS "${VKA_OPT}")   # PEANUTS: -O2, then NX_HOST_OPT
+  nxhost_opt(${tgt})   # PEANUTS
   target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)
